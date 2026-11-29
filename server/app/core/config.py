@@ -187,10 +187,13 @@ def pick_port(preferred: int, span: int = 20) -> int:
     return preferred
 
 
-def resolve_port(remember: bool = True) -> int:
-    """读配置里的端口并做自适应，必要时把实际端口写回配置。
+def resolve_port(remember: bool = False) -> int:
+    """读配置里的端口并做自适应。
 
-    写回的意义：手机端自动发现要拿到正确的端口，用户下次看到界面也是同一个。
+    `remember=True` 才把换过的端口写回配置。
+    默认不写回：桌面端要先判断「占用者是不是自己的上一个实例」，
+    是自己的就复用、绝不改端口，否则手机里保存的地址会时好时坏。
+    独立跑服务（server/run.py）时才显式要求写回。
     """
     cfg = load_config()
     preferred = int(cfg.get("port", 8765) or 8765)

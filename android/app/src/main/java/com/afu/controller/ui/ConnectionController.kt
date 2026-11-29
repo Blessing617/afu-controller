@@ -40,6 +40,9 @@ import kotlinx.coroutines.withContext
  */
 internal class ConnectionController(private val vm: AppViewModel) {
 
+    /** 推送重连退避：5 秒 → 10 秒 → 30 秒，之后固定 30 秒。 */
+    private val WS_BACKOFF_MS = longArrayOf(5_000L, 10_000L, 30_000L)
+
     fun setAddress(value: String) {
         vm.update { it.copy(address = value) }
     }
@@ -68,6 +71,7 @@ internal class ConnectionController(private val vm: AppViewModel) {
             when (val r = client.health()) {
                 is ApiResult.Ok -> {
                     vm.api = client
+                    vm.noteRequestOk()
                     vm.update {
                         it.copy(
                             address = address,
@@ -208,18 +212,30 @@ internal class ConnectionController(private val vm: AppViewModel) {
     // ---------- 事件推送（WebSocket）----------
     private var ws: okhttp3.WebSocket? = null
     private var wsConnected = false
+    private var wsClient: ApiClient? = null
+    private var wsRetryJob: Job? = null
+    private var wsBackoffIndex = 0
 
     /**
      * 打开推送通道。
      *
      * 服务端只在状态变化时发消息，所以拿到推送就把轮询放宽到 15 秒兜底；
-     * 推送断开（或某些代理不支持升级）时自动退回 5 秒轮询，功能不受影响。
+     * 推送断开（或某些代理不支持升级）时自动退回轮询，并立刻安排重连。
      */
     internal fun openWs(client: ApiClient) {
         closeWs()
+        wsClient = client
+        connectWs()
+    }
+
+    private fun connectWs() {
+        val client = wsClient ?: return
         ws = client.openEventSocket(object : okhttp3.WebSocketListener() {
             override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
                 wsConnected = true
+                wsBackoffIndex = 0
+                // 重连成功补齐断开期间丢失的事件
+                vm.refreshAll()
             }
 
             override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
@@ -228,16 +244,38 @@ internal class ConnectionController(private val vm: AppViewModel) {
 
             override fun onClosed(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
                 wsConnected = false
+                scheduleWsReconnect()
             }
 
             override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {
                 wsConnected = false
+                scheduleWsReconnect()
             }
         })
     }
 
+    /**
+     * 推送断开后的重连：5 秒 → 10 秒 → 30 秒，之后保持 30 秒。
+     * 不重连的话，切网之后就只能靠 5 秒轮询，推送优势白丢。
+     */
+    private fun scheduleWsReconnect() {
+        if (wsRetryJob?.isActive == true) return
+        if (wsClient == null || !vm._state.value.connected) return
+        val index = wsBackoffIndex.coerceAtMost(WS_BACKOFF_MS.lastIndex)
+        val waitMs = WS_BACKOFF_MS[index]
+        wsBackoffIndex += 1
+        wsRetryJob = vm.viewModelScope.launch {
+            delay(waitMs)
+            if (vm._state.value.connected && wsClient != null) connectWs()
+        }
+    }
+
     internal fun closeWs() {
         wsConnected = false
+        wsRetryJob?.cancel()
+        wsRetryJob = null
+        wsClient = null
+        wsBackoffIndex = 0
         runCatching { ws?.close(1000, "bye") }
         ws = null
     }

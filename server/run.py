@@ -20,7 +20,7 @@ def main() -> None:
     cfg = load_config()
     host = cfg.get("host", "0.0.0.0")
     # 端口自适应：首选端口被占时自动换一个，并把实际端口写回配置
-    port = resolve_port()
+    port = resolve_port(remember=True)
     print(f"[game-orchestrator] listening on http://{host}:{port}", flush=True)
     uvicorn.run(
         "app.main:app", host=host, port=port, log_level="info", access_log=False

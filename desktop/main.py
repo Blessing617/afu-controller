@@ -175,21 +175,26 @@ class ServiceHost:
         self.port = DEFAULT_PORT
 
     def start(self) -> bool:
-        # 先算实际端口：首选端口被别的程序占着就自动换一个
+        # 1) 首选端口上如果已经有**本应用**的服务在跑（比如上次的实例还没退干净，
+        #    或者用户开了两个），直接复用。绝不能因为「端口被占」就换端口——
+        #    那会把手机里保存的地址和 Funnel 指向一起搞坏，表现就是连接时好时坏。
+        if self._port_open(DEFAULT_PORT) and self._is_our_service(DEFAULT_PORT):
+            self.port = DEFAULT_PORT
+            self.external = True
+            log(f"端口 {DEFAULT_PORT} 上已有本应用的服务，直接复用（端口保持不变）")
+            return True
+
+        # 2) 只有确认被别的程序占用，才换端口，并且要显著提示用户更新手机地址
         try:
             from app.core.config import resolve_port
 
-            self.port = resolve_port()
+            self.port = resolve_port(remember=False)
         except Exception as exc:  # noqa: BLE001
             log(f"端口自适应失败，退回默认端口：{exc}")
             self.port = DEFAULT_PORT
         if self.port != DEFAULT_PORT:
-            log(f"端口 {DEFAULT_PORT} 被占用，改用 {self.port}")
-
-        # 端口上已经有**本应用**的服务在跑（比如上次启动的实例），直接复用
-        if self._port_open():
-            self.external = True
-            return True
+            log(f"端口 {DEFAULT_PORT} 被其他程序占用，改用 {self.port}（手机上的地址需要更新）")
+            self._persist_port(self.port)
         try:
             log("导入 uvicorn…")
             import uvicorn
@@ -252,12 +257,48 @@ class ServiceHost:
             self.server.should_exit = True
             time.sleep(0.8)
 
-    def _port_open(self) -> bool:
+    def _port_open(self, port: int | None = None) -> bool:
+        target = self.port if port is None else port
         try:
-            with socket.create_connection(("127.0.0.1", self.port), timeout=0.5):
+            with socket.create_connection(("127.0.0.1", target), timeout=0.5):
                 return True
         except Exception:
             return False
+
+    def _is_our_service(self, port: int, attempts: int = 3) -> bool:
+        """端口上的服务是不是本应用（用 /api/health 的响应结构判断）。
+
+        重试几次是因为刚启动的实例可能还没准备好应答——那种情况应该等它、
+        复用，而不是把它当成「别人的程序」然后换端口。
+        """
+        import json as _json
+        import urllib.request
+
+        for i in range(attempts):
+            try:
+                with urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/health", timeout=1.5
+                ) as resp:
+                    data = _json.loads((resp.read() or b"{}").decode("utf-8", "replace"))
+                if isinstance(data, dict) and data.get("ok") and "version" in data:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+            if i + 1 < attempts:
+                time.sleep(0.5)
+        return False
+
+    def _persist_port(self, port: int) -> None:
+        """把换过的端口写回配置（只有确实换了才写）。"""
+        try:
+            from app.core.config import load_config, save_config
+
+            cfg = load_config()
+            cfg["port"] = port
+            save_config(cfg)
+            log(f"已把新端口 {port} 写回配置")
+        except Exception as exc:  # noqa: BLE001
+            log(f"写回端口失败：{exc}")
 
 
 

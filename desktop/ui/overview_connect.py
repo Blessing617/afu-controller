@@ -54,6 +54,13 @@ class ConnectCardMixin:
         intro.setWordWrap(True)
         box.addWidget(intro)
 
+        # 端口被别的程序占用时，必须在最显眼的位置说清楚，否则用户拿着旧地址一直连不上
+        self.port_notice = QtWidgets.QLabel("")
+        self.port_notice.setObjectName("Muted")
+        self.port_notice.setWordWrap(True)
+        self.port_notice.setVisible(False)
+        box.addWidget(self.port_notice)
+
         # ---- 第 1 步：地址 ----
         box.addSpacing(GAP_S)
         box.addWidget(_step_row(1, "填地址", p))
@@ -145,6 +152,19 @@ class ConnectCardMixin:
     def _apply_connect_snapshot(self, snap: backend.ConnectionSnapshot) -> None:
         """把采集到的地址与配对信息画到连接卡上。"""
         p = palette(self.dark)
+
+        # 端口变了要说，而且说清新地址是哪来的
+        notice = getattr(self, "port_notice", None)
+        if notice is not None:
+            port = getattr(getattr(self, "host", None), "port", self.port_default)
+            if port and port != self.port_default:
+                notice.setText(
+                    f"注意：电脑上的 {self.port_default} 端口被其他程序占用，服务改用 {port}。"
+                    f"手机上的地址要填下面这个带 :{port} 的新地址，旧地址连不上。"
+                )
+                notice.setVisible(True)
+            else:
+                notice.setVisible(False)
 
         if snap.primary:
             self.primary_addr.setText(snap.primary)

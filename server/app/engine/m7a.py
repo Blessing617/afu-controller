@@ -22,7 +22,9 @@ TASK_TITLE = "星铁·日常"
 
 
 def _runs_dir(exe: Path) -> Path:
-    return exe.parent / "logs" / "runs"
+    from .m7a_session import resolve_runs_dir
+
+    return resolve_runs_dir(exe)
 
 
 def latest_run_record(exe: Path) -> dict:

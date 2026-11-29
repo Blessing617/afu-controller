@@ -33,6 +33,7 @@ from ..core.supervisor import PollResult, supervise
 from ..platform import proc
 from ..platform.window import activate
 from .bgi_probe import describe as describe_probe
+from . import compat, version
 
 TASK_TITLE = "原神·一条龙"
 # 进程存活检测：每次都要起一个 tasklist 子进程，没必要太频繁
@@ -41,8 +42,40 @@ ALIVE_CHECK_SECONDS = 15
 HARD_CAP_SECONDS = 6 * 3600
 
 
+def _log_candidates(exe: Path) -> list[Path]:
+    """当天日志的候选路径。
+
+    两种命名都见过：
+    - 0.67.0 及更早：log/better-genshin-impactYYYYMMDD.log（按天一个新文件）
+    - 新版改走 Serilog 滚动：当天写 log/better-genshin-impact.log，归档才带日期
+
+    所以两个都试，有哪个用哪个，避免「升级后永远读不到当天日志」。
+    """
+    base = exe.parent / "log"
+    return [
+        base / f"better-genshin-impact{date.today():%Y%m%d}.log",
+        base / "better-genshin-impact.log",
+    ]
+
+
+def _active_log(exe: Path) -> Path:
+    """当前正在写的日志文件：优先今天带日期的，其次无日期的滚动文件。"""
+    for path in _log_candidates(exe):
+        if path.is_file():
+            return path
+    return _log_candidates(exe)[0]
+
+
+def _dated(path: Path) -> str:
+    """文件名里的日期段（YYYYMMDD）；无日期的滚动文件返回空串。"""
+    import re
+
+    m = re.search(r"(\d{8})\.log$", path.name)
+    return m.group(1) if m else ""
+
+
 def _today_log(exe: Path) -> Path:
-    return exe.parent / "log" / f"better-genshin-impact{date.today():%Y%m%d}.log"
+    return _active_log(exe)
 
 
 def _kill_bgi() -> bool:
@@ -97,6 +130,15 @@ class BgiSession:
 
         # 新版 BetterGI 有对外健康接口；没有就说明按日志判断（这句话对排查很重要）
         self._note(describe_probe(self.exe))
+        info = compat.resolve("bettergi", version.tool_version("bettergi", self.exe))
+        line = version.describe("bettergi", self.exe)
+        if info["label"]:
+            line += f"（{info['label']}）"
+        if info["status"] == "too_old":
+            raise RuntimeError(line + "：" + info["message"])
+        if info["status"] == "untested":
+            self._note("⚠ " + info["message"])
+        self._note(line)
 
         self._stream = LogStream(_today_log(self.exe))
         proc.spawn([str(self.exe), "--startOneDragon"], cwd=str(self.exe.parent))
@@ -114,10 +156,16 @@ class BgiSession:
             return PollResult("failed", note="会话未启动")
 
         result = PollResult()
-        # 跨零点时日志换文件，换一条流继续读
-        current = _today_log(self.exe)
-        if current != self._stream.path:
-            self._stream = LogStream(current, from_start=True)
+        # 跨零点 / 换命名规则时日志会换文件，换一条流继续读。
+        # 只在「旧文件没了」或「旧文件是昨天的」时切换，避免在两份日志之间来回跳。
+        current = _active_log(self.exe)
+        if current != self._stream.path and current.is_file():
+            old = self._stream.path
+            stale = (not old.is_file()) or (
+                _dated(old) != "" and _dated(old) != f"{date.today():%Y%m%d}"
+            )
+            if stale:
+                self._stream = LogStream(current, from_start=True)
 
         lines = self._stream.read_new()
         result.lines = lines

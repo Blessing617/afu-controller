@@ -160,7 +160,7 @@ class MainWindow(OverviewPageMixin, DepsPageMixin, SettingsPageMixin, AssetsMixi
         side_layout.addWidget(divider)
         side_layout.addSpacing(8)
 
-        self.version_label = QtWidgets.QLabel("v0.1.0 · 本地服务")
+        self.version_label = QtWidgets.QLabel("v0.1.4 · 本地服务")
         self.version_label.setObjectName("SideFoot")
         self.version_label.setWordWrap(True)
         side_layout.addWidget(self.version_label)

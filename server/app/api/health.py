@@ -12,7 +12,7 @@ from ..core.pairing import STATE
 
 router = APIRouter(tags=["health"])
 
-VERSION = "0.1.0"
+VERSION = "0.1.4"
 
 
 @router.get("/api/health")

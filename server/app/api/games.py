@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core.config import set_manual_path
+from ..engine import version as engine_version
 from ..platform.discovery import KEYS, LABELS, detect_all
 
 router = APIRouter(tags=["games"])
@@ -26,7 +27,13 @@ def _game_snapshot() -> dict:
     def ok(*keys: str) -> bool:
         return all(paths.get(k, {}).get("found") for k in keys)
 
+    versions = {}
+    for key, tool in (("maa", "maa"), ("bettergi", "bettergi"), ("m7a", "m7a")):
+        exe = str((paths.get(key) or {}).get("path") or "")
+        versions[key] = engine_version.tool_version(tool, exe) if exe else ""
+
     return {
+        "versions": versions,
         "games": {
             "genshin": {
                 "label": "原神",

@@ -42,6 +42,30 @@ RECORD_WAIT = 20
 
 RUN_ID_RE = re.compile(r"\d{8}-\d{6}-[0-9a-f]{4}")
 
+
+def resolve_runs_dir(exe: Path) -> Path:
+    """运行记录目录。
+
+    v2026.11 起三月七把数据挪到 userdata 下，`--status --json` 的 data_dir 是权威来源；
+    旧版仍在安装目录旁 logs/runs。两个都找，优先 data_dir。
+    """
+    from .version import m7a_data_dir
+
+    exe = Path(exe)
+    candidates: list[Path] = []
+    try:
+        data_dir = m7a_data_dir(exe)
+    except Exception:  # noqa: BLE001
+        data_dir = None
+    if data_dir:
+        candidates.append(data_dir / "logs" / "runs")
+    candidates.append(exe.parent / "userdata" / "logs" / "runs")
+    candidates.append(exe.parent / "logs" / "runs")
+    for path in candidates:
+        if path.is_dir():
+            return path
+    return candidates[0]
+
 # 轮询结果里的终态取值。None 表示还在跑。
 STATE_SUCCESS = "success"
 STATE_FAILED = "failed"
@@ -115,7 +139,7 @@ class M7aSession:
     def __init__(self, exe: Path, task_id: str, *, stall: StallWatch | None = None) -> None:
         self.exe = Path(exe)
         self.task_id = task_id
-        self.runs_dir = self.exe.parent / "logs" / "runs"
+        self.runs_dir = resolve_runs_dir(self.exe)
         self.run_id = ""
         self._log: LogStream | None = None
         self._stall = stall or StallWatch()

@@ -146,7 +146,7 @@ def _execute(game: str, run: TaskRun, paths: dict, tasks: list[str] | None = Non
             bgi.run_onedragon(RUNNER, run, Path(paths["bettergi"]["path"]))
         elif game == "arknights":
             if not ensure_online(paths, RUNNER, run):
-                RUNNER.finish(run, TaskState.FAILED, error="MAA 未能上线")
+                RUNNER.finish(run, TaskState.FAILED, error=run.error or "MAA 未能上线")
                 return
             task_id = MAA.submit("LinkStart", run)
             MAA.watch(

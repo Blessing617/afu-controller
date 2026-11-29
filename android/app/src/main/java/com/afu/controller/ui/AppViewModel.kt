@@ -213,6 +213,7 @@ class AppViewModel(internal val repo: SettingsRepo) : ViewModel() {
         viewModelScope.launch {
             when (val g = client.games()) {
                 is ApiResult.Ok -> {
+                    noteRequestOk()
                     val wasDisconnected = !_state.value.connected
                     update { it.copy(games = g.data.games, connected = true) }
                     // 断线恢复后把当前页的画面刷新接回去
@@ -231,12 +232,13 @@ class AppViewModel(internal val repo: SettingsRepo) : ViewModel() {
                             )
                         }
                     } else {
-                        markDisconnected()
+                        noteRequestFailure(g.code)
                     }
                 }
             }
             when (val c = client.current()) {
                 is ApiResult.Ok -> {
+                    noteRequestOk()
                     val before = _state.value.current
                     update { it.copy(current = c.data.current, history = c.data.history) }
                     // 当前停留页对应的任务状态变化：开始 → 跟随刷新；结束 → 停刷新
@@ -251,13 +253,32 @@ class AppViewModel(internal val repo: SettingsRepo) : ViewModel() {
                         }
                     }
                 }
-                is ApiResult.Err -> if (c.code != 401) markDisconnected()
+                is ApiResult.Err -> noteRequestFailure(c.code)
             }
         }
     }
 
     /** 任务结束：立刻停掉刷新（不依赖循环自己下一轮发现）。 */
-    /** 电脑端不可达：立刻反映成「已断开」，交给自动重试去恢复。 */
+    // ---------- 连接判定去抖 ----------
+    // 单次请求超时（读超时、切网、短暂丢包）都会让 OkHttp 抛异常。
+    // 以前一次失败就切成「已断开」，于是界面每几十秒抖一下。
+    // 现在要连续两次失败、且距上次成功超过 10 秒，才算真的断了。
+    private var failStreak = 0
+    private var lastOkAt = 0L
+
+    internal fun noteRequestOk() {
+        failStreak = 0
+        lastOkAt = System.currentTimeMillis()
+    }
+
+    internal fun noteRequestFailure(code: Int) {
+        if (code == 401) return   // 鉴权问题走重新配对，不算网络断开
+        failStreak += 1
+        val idleMs = System.currentTimeMillis() - lastOkAt
+        if (failStreak >= 2 && idleMs > 10_000) markDisconnected()
+    }
+
+    /** 电脑端持续不可达：反映成「已断开」，交给自动重试去恢复。 */
     internal fun markDisconnected() {
         if (!_state.value.connected) return
         // 连不上时不能继续展示旧的「组件齐全」，否则界面自相矛盾
