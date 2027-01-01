@@ -55,7 +55,13 @@ def request(method: str, url: str, body: bytes | None = None, ctype: str = "appl
 
 
 def ensure_release(tag: str, title: str, notes: str) -> dict:
-    status, data = request("GET", f"{API}/repos/{REPO}/releases/tags/{tag}")
+    try:
+        status, data = request("GET", f"{API}/repos/{REPO}/releases/tags/{tag}")
+    except SystemExit as exc:
+        # 还没有这个 Release 时 GitHub 返回 404；request() 会抛 SystemExit
+        if "GitHub API 404" not in str(exc):
+            raise
+        status, data = 404, {}
     if status == 200:
         print(f"Release {tag} 已存在，复用")
         return data
