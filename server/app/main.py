@@ -19,7 +19,7 @@ from .core.config import load_config
 from .core.state import add_listener
 from .api.ws import emit_chain_event, emit_task_event, router as ws_router
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
