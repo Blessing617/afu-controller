@@ -163,7 +163,7 @@ def _run_chain(monkeypatch, steps, results, policy="skip"):
 
     fake = FakeEngine(results)
     monkeypatch.setattr(tasks_api, "start_single", fake)
-    monkeypatch.setattr(tasks_api, "stop_current", lambda: None)
+    monkeypatch.setattr(tasks_api, "stop_current", lambda **_: None)
 
     orch = orchestrator.Orchestrator()
     chain = Chain.from_dict({"steps": steps, "policy": policy})
@@ -301,7 +301,7 @@ def test_stop_mid_chain(monkeypatch):
 
     stopped = {"done": False}
 
-    def stop():
+    def stop(**_):
         stopped["done"] = True
         cur = RUNNER.current()
         if cur is not None:

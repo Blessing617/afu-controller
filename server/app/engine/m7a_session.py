@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..core.logstream import LogStream
 from ..core.progress import starrail_progress
-from ..core.stall import StallWatch, OK
+from ..core.stall import StallWatch, OK, TOO_LONG
 from ..core.supervisor import PollResult
 
 CREATE_NO_WINDOW = 0x08000000
@@ -270,6 +270,9 @@ class M7aSession:
             result.markers = starrail_progress(self._log.tail).markers
 
         record = self.read_record()
+        log_exists = self._log is not None and self._log.path.is_file()
+        observable = record is not None or log_exists
+        result.progress_observable = observable
         if record is not None:
             if not self._record_seen:
                 self._record_seen = True
@@ -278,6 +281,13 @@ class M7aSession:
             return result
 
         verdict = self._stall.verdict()
+        # 读不到运行记录也读不到日志：这是「无从观测」而不是「没有进展」。
+        # 只保留 6 小时绝对兜底，不按无进展判卡死。
+        if not observable:
+            if verdict == TOO_LONG:
+                result.state = STATE_STUCK
+                result.note = self._stall.reason()
+            return result
         if verdict != OK:
             result.state = STATE_STUCK
             result.note = self._stall.reason()

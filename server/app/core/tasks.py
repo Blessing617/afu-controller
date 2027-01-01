@@ -28,7 +28,7 @@ from .state import RUNNER, TaskConflict, TaskRun, TaskState
 GAMES = {
     "arknights": {"title": "明日方舟·一键长草", "requires": deps_mod.GAMES["arknights"]["requires"]},
     "genshin": {"title": "原神·一条龙", "requires": deps_mod.GAMES["genshin"]["requires"]},
-    "starrail": {"title": "星铁·日常", "requires": deps_mod.GAMES["starrail"]["requires"]},
+    "starrail": {"title": "星铁·完整运行", "requires": deps_mod.GAMES["starrail"]["requires"]},
 }
 
 
@@ -114,11 +114,37 @@ def _execute(game: str, run: TaskRun, paths: dict, tasks: list[str] | None = Non
     try:
         _quiet_other_tools(game)
 
-        # 关键顺序：**先写回子任务配置，再启动引擎**。
+        # 关键顺序：**先写回任务开关配置，再启动引擎**。
         # MAA 启动后会把自己内存里的配置整份写回文件（实测每次启动/退出都重写
         # gui.new.json），晚改就会被覆盖掉，用户选的子任务等于白设。
-        if tasks:
-            key = {"arknights": "maa", "genshin": "bettergi", "starrail": "m7a"}[game]
+        if game == "starrail":
+            from ..engine import m7a_config
+
+            exe = (paths.get("m7a") or {}).get("path", "")
+            valid, legacy = m7a_config.split_ids(tasks)
+            run.tasks = list(valid)
+            if legacy:
+                RUNNER.append_log(
+                    run,
+                    "已忽略旧子任务 " + "、".join(legacy)
+                    + "：星铁改为按三月七当前开关执行完整运行",
+                )
+            if valid:
+                try:
+                    msg = m7a_config.apply_switches(m7a_config.config_path(exe), valid)
+                except m7a_config.M7aConfigError as exc:
+                    RUNNER.append_log(run, f"写回三月七任务开关失败：{exc}")
+                    RUNNER.finish(
+                        run,
+                        TaskState.FAILED,
+                        error=str(exc),
+                        source="exception",
+                        reason=str(exc),
+                    )
+                    return
+                RUNNER.append_log(run, msg)
+        elif tasks:
+            key = {"arknights": "maa", "genshin": "bettergi"}[game]
             exe = (paths.get(key) or {}).get("path", "")
 
             # 先预检权限：写不了就别让用户白等一整轮，同时在日志里说清楚
@@ -141,12 +167,18 @@ def _execute(game: str, run: TaskRun, paths: dict, tasks: list[str] | None = Non
                     raise
 
         if game == "starrail":
-            m7a.run_daily(RUNNER, run, Path(paths["m7a"]["path"]), tasks)
+            m7a.run_daily(RUNNER, run, Path(paths["m7a"]["path"]))
         elif game == "genshin":
             bgi.run_onedragon(RUNNER, run, Path(paths["bettergi"]["path"]))
         elif game == "arknights":
             if not ensure_online(paths, RUNNER, run):
-                RUNNER.finish(run, TaskState.FAILED, error=run.error or "MAA 未能上线")
+                RUNNER.finish(
+                    run,
+                    TaskState.FAILED,
+                    error=run.error or "MAA 未能上线",
+                    source="exception",
+                    reason=run.error or "MAA 未能上线",
+                )
                 return
             task_id = MAA.submit("LinkStart", run)
             MAA.watch(
@@ -156,9 +188,21 @@ def _execute(game: str, run: TaskRun, paths: dict, tasks: list[str] | None = Non
                 asst_log=asst_log_path(paths["maa"]["path"]),
             )
         else:
-            RUNNER.finish(run, TaskState.FAILED, error="该游戏的任务尚未接入")
+            RUNNER.finish(
+                run,
+                TaskState.FAILED,
+                error="该游戏的任务尚未接入",
+                source="exception",
+                reason="该游戏的任务尚未接入",
+            )
     except Exception as exc:  # noqa: BLE001
-        RUNNER.finish(run, TaskState.FAILED, error=f"执行异常：{exc}")
+        RUNNER.finish(
+            run,
+            TaskState.FAILED,
+            error=f"执行异常：{exc}",
+            source="exception",
+            reason=f"执行异常：{exc}",
+        )
     finally:
         # 任务进入终态后按规则释放内存
         try:
@@ -195,8 +239,11 @@ def start_single(
     return run
 
 
-def stop_current() -> TaskRun:
-    """停止当前任务。没有运行中的任务时抛 LookupError。"""
+def stop_current(source: str = "user_stop", reason: str = "用户停止") -> TaskRun:
+    """停止当前任务。没有运行中的任务时抛 LookupError。
+
+    `source` / `reason` 由调用方说明真实来源：用户点停止、定时任务重置、任务链停止。
+    """
     run = RUNNER.current()
     if run is None:
         raise LookupError("没有正在运行的任务")
@@ -223,7 +270,9 @@ def stop_current() -> TaskRun:
     elif run.game == "arknights":
         MAA.submit("StopTask")
 
-    finished = RUNNER.finish(run, TaskState.STOPPED, error="用户停止")
+    finished = RUNNER.finish(
+        run, TaskState.STOPPED, error=reason, source=source, reason=reason
+    )
 
     # 单游戏停止 = 只关这个游戏相关的进程（不影响别的游戏）。
     try:

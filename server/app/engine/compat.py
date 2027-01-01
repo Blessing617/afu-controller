@@ -57,7 +57,8 @@ MATRIX: dict[str, list[dict]] = {
             "min": "2026.10.0",
             "max": None,
             "label": "三月七 v2026.10+（userdata 布局）",
-            "args": ["--after-finish", "None", "--detach", "--json"],
+            # 固定启动「完整运行」（main）；任务开关由 m7a_config 写回 config.yaml
+            "args": ["main", "--after-finish", "None", "--detach", "--json"],
             "data_layout": "status",   # 运行记录目录从 --status 的 data_dir 推导
         },
     ],

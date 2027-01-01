@@ -208,7 +208,15 @@ internal fun TaskCard(task: TaskRun) {
                 Text(task.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Text(stateLabel(task.state), color = stateColor(task.state), fontWeight = FontWeight.Bold)
             }
-            Text("已运行 ${task.durationSeconds.toInt()} 秒", style = MaterialTheme.typography.bodySmall)
+            val ended = task.state != "running"
+            Text(
+                if (ended) "用时 ${task.durationSeconds.toInt()} 秒" else "已运行 ${task.durationSeconds.toInt()} 秒",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            // 结束后说清是谁让它结束的：引擎报告 / 用户停止 / 定时重置 / 卡死判定……
+            endingText(task)?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            }
             // 进度与「距上次进展」要一起给：只看到「已运行 40 分钟」没法判断是在推进还是卡死了
             progressText(task)?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall)
@@ -243,6 +251,28 @@ internal fun stateLabel(state: String) = when (state) {
     "stopped" -> "已停止"
     "timeout" -> "超时"
     else -> state
+}
+
+/** 结束来源的人话说明；还在运行或来源未知时返回 null。 */
+internal fun endingText(task: TaskRun): String? {
+    if (task.state == "running") return null
+    val source = when (task.endSource) {
+        "engine" -> "引擎报告"
+        "user_stop" -> "你在手机上停止"
+        "schedule_reset" -> "定时任务到点重置"
+        "chain_stop" -> "任务链停止"
+        "stalled" -> "长时间没有进展，已自动停止"
+        "timeout" -> "超过运行上限"
+        "exception" -> "程序异常"
+        else -> ""
+    }
+    val reason = task.endReason.ifBlank { task.error }.trim()
+    return when {
+        source.isBlank() && reason.isBlank() -> null
+        reason.isBlank() -> "结束原因：$source"
+        source.isBlank() -> "结束原因：$reason"
+        else -> "结束原因：$source · $reason"
+    }
 }
 
 internal fun stateColor(state: String): Color = when (state) {

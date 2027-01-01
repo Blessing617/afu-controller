@@ -98,15 +98,19 @@ class MaaSession:
             return result
 
         size = self._size()
+        result.progress_observable = not self._downgraded
         if size is None:
             self._downgraded = True
+            result.progress_observable = False
         elif self._last_size is None:
             # 日志文件晚于任务出现（MAA 刚启动），从当前长度开始跟
             self._last_size = size
             self._downgraded = False
+            result.progress_observable = True
         elif size != self._last_size:
             self._last_size = size
             self._downgraded = False
+            result.progress_observable = True
             self._stall.progress()
 
         if now - self._started >= HARD_CAP_SECONDS:

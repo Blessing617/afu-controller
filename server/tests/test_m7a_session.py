@@ -84,6 +84,8 @@ def test_stuck_only_when_no_progress(tmp_path: Path):
     exe.write_bytes(b"")
     runs = tmp_path / "logs" / "runs"
     runs.mkdir(parents=True)
+    # 日志可读但 11 分钟没有新内容：这才是「确实没有进展」
+    (runs / f"{RUN_ID}.log").write_text("", encoding="utf-8")
 
     now = time.monotonic()
     stall = StallWatch(started_at=now - 3600, idle=600)

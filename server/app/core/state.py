@@ -14,6 +14,8 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+import json
+from pathlib import Path
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -37,6 +39,10 @@ class TaskRun:
     ended_at: float | None = None
     exit_code: int | None = None
     error: str = ""
+    # 谁让任务结束的：engine / user_stop / schedule_reset / chain_stop / stalled / timeout / exception
+    end_source: str = ""
+    # 结束原因的人话说明（与 error 分开：成功时 error 为空，但原因仍可保留）
+    end_reason: str = ""
     log_tail: list[str] = field(default_factory=list)
     # 所属任务链（单步启动时为空）。用来把同一次编排的多个 run 串起来。
     chain_id: str = ""
@@ -67,8 +73,33 @@ class TaskRun:
             ),
             "exit_code": self.exit_code,
             "error": self.error,
+            "end_source": self.end_source,
+            "end_reason": self.end_reason,
             "log_tail": self.log_tail[-50:],
         }
+
+
+def _run_from_dict(data: dict) -> TaskRun:
+    """把落盘的一份运行记录还原成 TaskRun（缺字段用默认值兜底）。"""
+    state = TaskState(str(data.get("state") or "failed"))
+    return TaskRun(
+        run_id=str(data.get("run_id") or ""),
+        game=str(data.get("game") or ""),
+        title=str(data.get("title") or ""),
+        state=state,
+        started_at=float(data.get("started_at") or 0.0),
+        ended_at=float(data["ended_at"]) if data.get("ended_at") is not None else None,
+        exit_code=data.get("exit_code"),
+        error=str(data.get("error") or ""),
+        end_source=str(data.get("end_source") or ""),
+        end_reason=str(data.get("end_reason") or ""),
+        log_tail=list(data.get("log_tail") or [])[-50:],
+        chain_id=str(data.get("chain_id") or ""),
+        tasks=list(data.get("tasks") or []),
+        progress=dict(data.get("progress") or {}),
+        engine_run_id=str(data.get("engine_run_id") or ""),
+        stall=dict(data.get("stall") or {}),
+    )
 
 
 class TaskConflict(Exception):
@@ -82,10 +113,63 @@ class TaskConflict(Exception):
 class TaskRunner:
     """前台任务互斥队列（内存态，单机足够）。"""
 
-    def __init__(self) -> None:
+    # 运行记录落盘保留的份数
+    KEEP_RECORDS = 200
+
+    def __init__(self, runs_dir: Path | None = None) -> None:
         self._lock = threading.Lock()
         self._current: TaskRun | None = None
         self._history: list[TaskRun] = []
+        self._runs_dir = Path(runs_dir) if runs_dir is not None else None
+        self._load_history()
+
+    # ---- 持久化 ----
+    def _dir(self) -> Path:
+        if self._runs_dir is None:
+            from .config import DATA_DIR
+
+            self._runs_dir = Path(DATA_DIR) / "runs"
+        return self._runs_dir
+
+    def _load_history(self) -> None:
+        """启动时加载最近若干份运行记录（坏文件跳过，不影响启动）。"""
+        try:
+            folder = self._dir()
+        except Exception:  # noqa: BLE001
+            return
+        if not folder.is_dir():
+            return
+        items: list[TaskRun] = []
+        for path in folder.glob("*.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                items.append(_run_from_dict(data))
+            except Exception:  # noqa: BLE001
+                continue
+        items.sort(key=lambda r: r.ended_at or 0.0)
+        self._history = items[-self.KEEP_RECORDS:]
+
+    def _persist(self, run: TaskRun) -> None:
+        try:
+            folder = self._dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{run.run_id}.json"
+            tmp = folder / f".{run.run_id}.json.tmp"
+            tmp.write_text(
+                json.dumps(run.to_dict(), ensure_ascii=False, indent=1),
+                encoding="utf-8",
+            )
+            tmp.replace(path)
+            files = sorted(
+                folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True
+            )
+            for old in files[self.KEEP_RECORDS :]:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        except Exception:  # noqa: BLE001 —— 落盘失败不能影响任务状态
+            pass
 
     # ---- 查询 ----
     def current(self) -> TaskRun | None:
@@ -121,7 +205,10 @@ class TaskRunner:
         *,
         exit_code: int | None = None,
         error: str = "",
+        source: str = "",
+        reason: str = "",
     ) -> TaskRun:
+        """写入终态。`source` 为空时按状态推断（STOPPED→user_stop，TIMEOUT→timeout，其余 engine）。"""
         with self._lock:
             # 已经结束的任务不再覆盖：用户点「停止」会先把状态置为 stopped，
             # 而适配器线程在引擎进程退出后还会尝试 finish 一次，
@@ -134,9 +221,17 @@ class TaskRunner:
                 run.exit_code = exit_code
             if error:
                 run.error = error
+            if not source:
+                source = {
+                    TaskState.STOPPED: "user_stop",
+                    TaskState.TIMEOUT: "timeout",
+                }.get(state, "engine")
+            run.end_source = source
+            run.end_reason = reason or error or ""
             self._history.append(run)
             if self._current is run:
                 self._current = None
+            self._persist(run)
         _emit("finished", run)
         return run
 

@@ -86,7 +86,7 @@ internal val GAME_LABELS = mapOf(
 internal val GAME_TITLES = mapOf(
     "arknights" to "一键长草",
     "genshin" to "一条龙",
-    "starrail" to "日常",
+    "starrail" to "完整运行",
 )
 
 /**

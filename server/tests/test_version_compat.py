@@ -32,7 +32,8 @@ def test_resolve_statuses():
 def test_file_version_reads_real_executables():
     cases = [
         (r"F:/MuMu模拟器/明日方舟脚本/MAA-v5.17.2-win-x64/MAA.exe", "6."),
-        (r"F:/原神/工具/BetterGI/BetterGI.exe", "0.67"),
+        # 工具会自动更新（本机已到 0.69.0），这里只验证能读到版本号
+        (r"F:/原神/工具/BetterGI/BetterGI.exe", "0."),
     ]
     for path, prefix in cases:
         if not Path(path).is_file():

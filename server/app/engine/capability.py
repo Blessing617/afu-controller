@@ -5,7 +5,7 @@
 
 | 引擎 | 枚举方式 | 实测 |
 |---|---|---|
-| 三月七 | 跑 `m7a.exe --list --json` | 返回 27 项，带 id 与中文名 |
+| 三月七 | 读 `config.yaml` 的任务开关 | 十组总开关，与三月七「任务」页一致 |
 | MAA | 读 `config/gui.new.json` 的 TaskQueue | 每项有 TaskType + IsEnable |
 | BetterGI | 读 `User/OneDragon/<配置>.json` | TaskDefinitions(UUID→名) + TaskEnabledList |
 
@@ -20,6 +20,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import m7a_config
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -67,52 +69,27 @@ class Capability:
 
 # ---------------------------------------------------------------- 三月七
 def _m7a_tasks(exe: Path) -> Capability:
-    """跑 `m7a.exe --list --json` 拿任务表。
+    """读三月七配置里的完整运行任务开关（「任务」页的十组总开关）。
 
-    实测返回：[{"id":"main","name":"完整运行"}, {"id":"power","name":"清体力"}, ...]
+    不再使用 `m7a --list --json` 的 30 个 CLI 子任务 id：
+    「完整运行」按三月七自己的开关与刷新状态执行，阿福只负责让用户勾选这些开关。
     """
-    out = subprocess.run(
-        [str(exe), "--list", "--json"],
-        capture_output=True,
-        timeout=_ENUM_TIMEOUT,
-        stdin=subprocess.DEVNULL,
-        cwd=str(exe.parent),
-        creationflags=_NO_WINDOW,
-    )
-    text = (out.stdout or b"").decode("utf-8", "replace").strip()
-    if not text:
-        text = (out.stderr or b"").decode("utf-8", "replace").strip()
+    from . import m7a_config
 
-    # 输出里可能混着日志行，取第一段 JSON 数组
-    start = text.find("[")
-    end = text.rfind("]")
-    if start < 0 or end <= start:
-        raise ValueError("m7a --list 没有返回 JSON")
-    data = json.loads(text[start : end + 1])
-
+    path = m7a_config.config_path(exe)
+    current = m7a_config.read_switches(path)
     items: list[TaskItem] = []
-    for row in data:
-        tid = str(row.get("id") or "").strip()
-        name = str(row.get("name") or tid).strip()
-        if not tid:
-            continue
-        items.append(TaskItem(id=tid, name=name))
-
-    # 补两条提示：这些任务两两重叠，同时选会白跑一遍
-    notes = {
-        "main": "完整运行，通常已包含下面大部分任务",
-        "routine": "与「日常」有重叠，别同时选",
-        "daily": "与「日常(routine)」有重叠，别同时选",
-    }
-    for item in items:
-        if item.id in notes:
-            item.note = notes[item.id]
+    for gid, name, keys in m7a_config.GROUPS:
+        note = "写入三月七「任务」页开关，完整运行时生效"
+        if len(keys) > 1:
+            note = "一起开关：混沌回忆 / 虚构叙事 / 末日幻影 三个开关"
+        items.append(TaskItem(id=gid, name=name, enabled=current.get(gid, False), note=note))
 
     return Capability(
         game="starrail",
         items=items,
         source="engine",
-        detail=f"来自 m7a --list（{len(items)} 项）",
+        detail=f"来自三月七配置（{path}）",
     )
 
 
@@ -267,11 +244,13 @@ FALLBACK = {
         TaskItem("__onedragon__", "一条龙（按 BetterGI 当前配置全跑）"),
     ],
     "starrail": [
-        TaskItem("routine", "日常"),
-        TaskItem("power", "清体力"),
-        TaskItem("universe", "模拟宇宙"),
-        TaskItem("forgottenhall", "混沌回忆"),
-        TaskItem("fight", "锄大地", enabled=False),
+        TaskItem(
+            gid,
+            name,
+            enabled=(gid in m7a_config.DEFAULT_SELECTED),
+            note="写入三月七「任务」页开关，完整运行时生效",
+        )
+        for gid, name, _keys in m7a_config.GROUPS
     ],
 }
 

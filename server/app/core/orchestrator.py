@@ -253,7 +253,7 @@ class Orchestrator:
         while task_run.ended_at is None:
             if self._stop_flag.is_set():
                 try:
-                    task_api.stop_current()
+                    task_api.stop_current(source="chain_stop", reason="任务链停止")
                 except Exception:
                     pass
             time.sleep(0.5)

@@ -52,6 +52,10 @@ data class TaskRun(
     @SerialName("duration_seconds") val durationSeconds: Double = 0.0,
     @SerialName("exit_code") val exitCode: Int? = null,
     val error: String = "",
+    /** 谁让任务结束的：engine / user_stop / schedule_reset / chain_stop / stalled / timeout / exception */
+    @SerialName("end_source") val endSource: String = "",
+    /** 结束原因的人话说明 */
+    @SerialName("end_reason") val endReason: String = "",
     @SerialName("log_tail") val logTail: List<String> = emptyList(),
     @SerialName("chain_id") val chainId: String = "",
     val tasks: List<String> = emptyList(),

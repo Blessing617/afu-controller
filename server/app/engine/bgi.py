@@ -27,7 +27,7 @@ from pathlib import Path
 
 from ..core.logstream import LogStream
 from ..core.progress import bettergi_progress
-from ..core.stall import OK, StallWatch
+from ..core.stall import OK, TOO_LONG, StallWatch
 from ..core.state import TaskRun, TaskRunner, TaskState
 from ..core.supervisor import PollResult, supervise
 from ..platform import proc
@@ -40,6 +40,8 @@ TASK_TITLE = "原神·一条龙"
 ALIVE_CHECK_SECONDS = 15
 # 兜底上限（真正的判据是进展，这个只防「一直有日志却永不结束」）
 HARD_CAP_SECONDS = 6 * 3600
+# 刚启动时日志文件还没创建是正常的，这个宽限期内不判「读不到来源」
+LOG_GRACE_SECONDS = 120
 
 
 def _log_candidates(exe: Path) -> list[Path]:
@@ -185,6 +187,9 @@ class BgiSession:
             return result
 
         now = time.monotonic()
+        # 可观测 = 日志文件存在，或还在启动宽限期内（引擎还没来得及创建日志）
+        observable = self._stream.path.is_file() or (now - self._started) < LOG_GRACE_SECONDS
+        result.progress_observable = observable
         if now >= self._next_alive:
             self._alive = _bgi_alive()
             self._next_alive = now + ALIVE_CHECK_SECONDS
@@ -204,8 +209,15 @@ class BgiSession:
             result.note = f"运行超过 {HARD_CAP_SECONDS // 3600} 小时仍未结束"
             return result
 
-        if self._stall.verdict() != OK:
-            result.state = "stuck"
+        verdict = self._stall.verdict()
+        if observable:
+            if verdict != OK:
+                result.state = "stuck"
+                result.note = self._stall.reason()
+                return result
+        elif verdict == TOO_LONG:
+            # 读不到日志时只保留绝对兜底
+            result.state = "timeout"
             result.note = self._stall.reason()
             return result
 
@@ -225,7 +237,13 @@ def run_onedragon(runner: TaskRunner, run: TaskRun, exe: Path) -> TaskState:
     try:
         session.start()
     except Exception as exc:  # noqa: BLE001
-        runner.finish(run, TaskState.FAILED, error=f"启动失败：{exc}")
+        runner.finish(
+            run,
+            TaskState.FAILED,
+            error=f"启动失败：{exc}",
+            source="exception",
+            reason=f"启动失败：{exc}",
+        )
         return TaskState.FAILED
 
     for note in session.start_notes:

@@ -53,6 +53,10 @@ def run_task(game: str, payload: dict | None = None) -> dict:
     try:
         run = core_tasks.start_single(game, tasks=tasks)
     except TaskConflict as exc:
+        # 同一游戏的重复开始（手机端请求超时后的重试、连点两下）是幂等的：
+        # 返回正在运行的那个任务，不启动第二个，也不报「已有任务在运行」。
+        if exc.current is not None and exc.current.game == game:
+            return exc.current.to_dict()
         raise HTTPException(
             status_code=409,
             detail={

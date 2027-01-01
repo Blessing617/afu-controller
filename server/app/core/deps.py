@@ -32,7 +32,7 @@ DEPS: list[dict[str, Any]] = [
     {
         "id": "starrail",
         "name": "《崩坏：星穹铁道》",
-        "role": "游戏本体。星铁日常任务需要它已经装好。",
+        "role": "游戏本体。星铁完整运行需要它已经装好。",
         "url": "https://sr.mihoyo.com/",
         "probe_key": "starrail",
         "required_by": "starrail",
@@ -40,7 +40,7 @@ DEPS: list[dict[str, Any]] = [
     {
         "id": "m7a",
         "name": "三月七小助手",
-        "role": "星穹铁道的自动化工具，负责跑日常。",
+        "role": "星穹铁道的自动化工具，负责完整运行（按它自己的任务开关执行）。",
         "url": "https://m7a.top/",
         "probe_key": "m7a",
         "required_by": "starrail",

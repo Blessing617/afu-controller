@@ -150,6 +150,12 @@ internal fun GameExtraContent(vm: AppViewModel, state: UiState, game: String) {
 
         if (current != null) {
             TaskCard(current)
+        } else {
+            // 任务结束后仍显示本游戏最近一次结果与结束原因，
+            // 不让界面只剩一个「开始」按钮（那样用户不知道任务为什么没了）。
+            state.history.lastOrNull { it.game == game && it.state != "running" }?.let {
+                TaskCard(it)
+            }
         }
 
         // 与本游戏直接相关的次要操作（通用设置已收进设置页）

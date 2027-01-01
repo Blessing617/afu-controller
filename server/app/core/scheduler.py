@@ -67,7 +67,7 @@ def reset_environment() -> tuple[list[str], str]:
     # 2) 单步任务（若有）
     if RUNNER.current() is not None:
         try:
-            core_tasks.stop_current()
+            core_tasks.stop_current(source="schedule_reset", reason="定时任务重置")
         except LookupError:
             pass
         except Exception as exc:  # noqa: BLE001
