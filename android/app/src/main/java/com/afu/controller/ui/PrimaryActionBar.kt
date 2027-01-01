@@ -193,7 +193,11 @@ internal fun PrimaryActionBar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "按引擎当前配置全跑",
+                            if (game == "starrail") {
+                                "未选星铁任务：点「选子任务」勾选要做的内容"
+                            } else {
+                                "按引擎当前配置全跑"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),

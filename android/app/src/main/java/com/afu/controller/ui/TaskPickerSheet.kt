@@ -1,89 +1,63 @@
 package com.afu.controller.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.afu.controller.data.Chain
-import com.afu.controller.data.ChainRun
-import com.afu.controller.data.ChainStep
-import com.afu.controller.data.ChainStepResult
-import com.afu.controller.data.Capability
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.graphicsLayer
+import com.afu.controller.data.Capability
+import com.afu.controller.data.EngineTask
 import kotlin.math.roundToInt
 
-
 // ---- 子任务选择面板 ----
+//
+// 三个游戏共用的重新设计：
+//   1. 顶部：已选计数 + 全选 / 清空 + 搜索框（35 项时可以按名称/说明找）；
+//   2. 下面按「分组」排（星铁：清体力及准备 / 每日实训 / 活动 / 日常领奖 / 玩法 / 资产管理），
+//      每组可整体全选或取消，也可以收起；
+//   3. 明方舟 / 原神的顺序有意义，保留「已选」区的长按拖动排序；
+//      星铁的顺序由三月七自己决定，不显示拖拽。
 
 @Composable
 internal fun TaskPickerSheet(
@@ -93,17 +67,34 @@ internal fun TaskPickerSheet(
     onConfirm: (List<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 已选：保持用户排的顺序
-    var picked by remember { mutableStateOf(selected) }
     val allItems = capability?.items ?: emptyList()
-    val byId = allItems.associateBy { it.id }
-    val unselected = allItems.filter { it.id !in picked }
+    val byId = remember(allItems) { allItems.associateBy { it.id } }
+    // 保持调用方传入的顺序；新增的项追加在后面
+    var picked by remember { mutableStateOf(selected) }
+    var query by remember { mutableStateOf("") }
+    var collapsed by remember { mutableStateOf(emptySet<String>()) }
+    val orderMatters = game != "starrail"
 
+    // 已选区拖动排序（仅明方舟 / 原神使用）
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
     val gapPx = with(density) { 6.dp.toPx() }
+
+    fun toggle(id: String) {
+        picked = if (id in picked) picked.filter { it != id } else picked + id
+    }
+
+    val keyword = query.trim()
+    val visible = allItems.filter {
+        keyword.isEmpty() ||
+            it.name.contains(keyword, ignoreCase = true) ||
+            it.note.contains(keyword, ignoreCase = true)
+    }
+    val grouped: List<Pair<String, List<EngineTask>>> = visible
+        .groupBy { it.group.ifBlank { "任务" } }
+        .toList()
 
     AlertDialog(
         shape = RoundedCornerShape(RADIUS_CARD.dp),
@@ -128,42 +119,67 @@ internal fun TaskPickerSheet(
             }
         },
         text = {
-            Column(Modifier.height(420.dp).fillMaxWidth()) {
+            Column(Modifier.height(500.dp).fillMaxWidth()) {
                 if (allItems.isEmpty()) {
                     Text("没有可选项", style = MaterialTheme.typography.bodyMedium)
                     return@Column
                 }
 
-                // -------- 已选（可拖动排序） --------
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "已选 ${picked.size} 项",
+                        "已选 ${picked.size} / ${allItems.size} 项",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(6.dp))
-                    if (picked.size > 1) {
-                        Text(
-                            "长按可拖动排序",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    TextButton(
+                        onClick = { picked = allItems.map { it.id } },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("全选", fontSize = 13.sp) }
+                    TextButton(
+                        onClick = { picked = emptyList() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("清空", fontSize = 13.sp) }
                 }
 
-                if (picked.isEmpty()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text("搜索任务（名称或说明）", fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                )
+
+                if (game == "starrail") {
                     Text(
-                        "还没选。不选任何一项 = 按引擎当前配置全跑",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        if (picked.isEmpty()) {
+                            "还没选。不选任何一项 = 不会执行任何星铁任务（开始前会把三月七的完整运行开关全部关闭并拒绝启动）。顺序由三月七自己决定。"
+                        } else {
+                            "打勾的才会执行；勾选子项（如兑换码）会自动带上它的总开关（如日常领奖）。顺序由三月七自己决定。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (picked.isEmpty()) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 4.dp),
                     )
-                } else {
+                } else if (picked.isNotEmpty() && picked.size > 1) {
+                    Text(
+                        "长按下方「已选」里的条目可拖动排序",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                }
+
+                // -------- 已选（仅保留顺序的游戏显示，可拖动排序） --------
+                if (orderMatters && picked.isNotEmpty()) {
                     Column(
                         Modifier
-                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .heightIn(max = 140.dp)
+                            .clipToBounds()
                             .verticalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 2.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         picked.forEachIndexed { index, id ->
@@ -179,7 +195,6 @@ internal fun TaskPickerSheet(
                             }
                             val animatedNeighbor by animateFloatAsState(
                                 targetValue = if (from == null) 0f else neighborOffset,
-                                animationSpec = Motion.springy(),
                                 label = "task-shift",
                             )
                             val translation = if (index == from) dragOffset else animatedNeighbor
@@ -214,8 +229,8 @@ internal fun TaskPickerSheet(
                                                         .coerceIn(0, picked.lastIndex)
                                                     if (to != start) {
                                                         picked = picked.toMutableList().also {
-                                                            val it0 = it.removeAt(start)
-                                                            it.add(to, it0)
+                                                            val moved = it.removeAt(start)
+                                                            it.add(to, moved)
                                                         }
                                                     }
                                                 }
@@ -227,56 +242,102 @@ internal fun TaskPickerSheet(
                             )
                         }
                     }
+                    HorizontalDivider(
+                        Modifier.padding(vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                    )
                 }
 
-                HorizontalDivider(
-                    Modifier.padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-                )
-
-                // -------- 未选（点一下加入） --------
-                if (unselected.isNotEmpty()) {
+                // -------- 分组勾选清单（三个游戏统一） --------
+                if (grouped.isEmpty()) {
                     Text(
-                        "可添加（点一下加进已选）",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        "没有匹配「$keyword」的任务",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp),
                     )
+                } else {
                     LazyColumn(Modifier.weight(1f)) {
-                        itemsIndexed(unselected) { _, item ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = ripple(),
-                                    ) { picked = picked + item.id }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Default.Add, null, Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(item.name, style = MaterialTheme.typography.bodyMedium)
-                                    if (item.note.isNotBlank()) {
-                                        Text(
-                                            item.note,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.error,
+                        grouped.forEach { (groupName, items) ->
+                            item(key = "g:$groupName") {
+                                val chosen = items.count { it.id in picked }
+                                val allOn = chosen == items.size
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        groupName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        "$chosen/${items.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val ids = items.map { it.id }
+                                            picked = if (allOn) picked.filter { it !in ids }
+                                            else picked + ids.filter { it !in picked }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    ) { Text(if (allOn) "取消本组" else "全选本组", fontSize = 12.sp) }
+                                    TextButton(
+                                        onClick = {
+                                            collapsed = if (groupName in collapsed) collapsed - groupName
+                                            else collapsed + groupName
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    ) { Text(if (groupName in collapsed) "展开" else "收起", fontSize = 12.sp) }
+                                }
+                            }
+                            if (groupName !in collapsed) {
+                                items(items, key = { it.id }) { item ->
+                                    val checked = item.id in picked
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = ripple(),
+                                            ) { toggle(item.id) }
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { toggle(item.id) },
                                         )
+                                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                            Text(
+                                                item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (item.note.isNotBlank()) {
+                                                Text(
+                                                    item.note,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (item.note.contains("不能") || item.note.contains("失败")) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            )
                         }
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
             }
         },
@@ -290,24 +351,13 @@ internal fun TaskPickerSheet(
             )
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                CandyButton(
-                    text = "全不选",
-                    onClick = { picked = emptyList() },
-                    kind = CandyKind.Ghost,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    fontSize = 13.sp,
-                )
-                CandyButton(
-                    text = "取消",
-                    onClick = onDismiss,
-                    kind = CandyKind.Ghost,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    fontSize = 13.sp,
-                )
-            }
+            CandyButton(
+                text = "取消",
+                onClick = onDismiss,
+                kind = CandyKind.Ghost,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                fontSize = 13.sp,
+            )
         },
     )
 }
-
-/** 已选任务的一行：序号 + 名称 + 移除按钮，长按可拖。 */

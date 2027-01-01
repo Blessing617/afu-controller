@@ -131,7 +131,7 @@ internal fun StepCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     val summary = if (step.tasks.isEmpty()) {
-                        "按引擎当前配置全跑"
+                        if (step.game == "starrail") "未选择星铁任务（不会启动）" else "按引擎当前配置全跑"
                     } else {
                         step.tasks.take(3).joinToString("、") { taskName(it) } +
                             if (step.tasks.size > 3) " 等 ${step.tasks.size} 项" else ""

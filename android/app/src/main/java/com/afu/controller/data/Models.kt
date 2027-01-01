@@ -154,6 +154,8 @@ data class EngineTask(
     val name: String = "",
     val enabled: Boolean = true,
     val note: String = "",
+    /** 界面分组名（星铁：清体力及准备 / 每日实训 / 活动 …） */
+    val group: String = "",
 )
 
 /** 一个引擎的能力清单。source: engine / fallback / error */

@@ -56,44 +56,37 @@
   否则仍返回 409 busy。这样客户端超时重试不会看到误报的错误，也不会产生第二个任务。
   客户端超时时间（`callTimeout = 20s`）不改；后端启动仍是同步 precheck，只在返回体上做幂等。
 
-## 4. 星铁：完整运行与任务开关
+## 4. 星铁：完整运行与逐项任务开关
 
-**启动参数**：固定 `main`：
-`m7a.exe main --after-finish None --detach --json`。
-`compat.py` 的 m7a 矩阵里记录 `args`；`run_daily` 的默认任务 ID 改为 `main`，标题改为「星铁·完整运行」。
+**启动参数**：固定 `main`：`m7a.exe main --after-finish None --detach --json`。
+`compat.py` 的 m7a 矩阵里记录 `args`；`m7a.TASK_ID = "main"`，标题「星铁·完整运行」。
 不再循环执行多个 CLI 任务 id。
 
-**任务选项（capability）**：星铁的 `_m7a_tasks` 不再跑 `m7a --list`，而是返回固定矩阵的 10 组：
-id 直接用配置键组（如 `daily_enable`、`power_enable`、`forgottenhall_enable+purefiction_enable+apocalyptic_enable`），
-name 为任务页中文名，并附说明「写入三月七任务开关」。
-版本矩阵按 m7a 版本命中；低于已核对版本（v2026.12.26）仍使用同一组键，
-但日志注明「未验证版本」；任务页/键不存在时写回阶段会拒绝启动。
+**任务选项（capability）**：三月七的完整运行由 `module/overview/plan.py` 的 STEPS 定义，
+每一步的准入开关在 `config.yaml`；任务页的子开关来自 `module/settings_registry.py`。
+`m7a_config.ITEMS` 把这 35 个布尔开关逐项列出（id 即配置键），`_m7a_tasks` 读三月七配置后
+按每项当前值给出 `enabled`，并附依赖说明。旧版 `m7a --list` 的 CLI 子任务列表不再使用。
 
-**写回配置**：新增 `server/app/engine/m7a_config.py`：
+**写回语义（手机勾选 = 唯一依据）**：
 
-- 先 `m7a.exe --status --json` 取 `config_file`（权威路径，userdata 布局），回退到 exe 旁 `userdata/config.yaml`。
-- 用 PyYAML 读取校验当前布尔值；写入采用**逐行顶层键替换**：只把匹配 `^<key>:\s*(true|false)\b` 的行改成目标值，
-  其余行（注释、缩进、列表、其他键）逐字节保留；若目标键不存在或不是布尔值则报 `ApplyError`，不写文件。
-- 写前把原文件复制成 `config.yaml.bak-orch`；写临时文件后 `os.replace` 原子替换。
-- 失败时抛出可读中文原因（权限、文件缺失、解析失败），上层 `_execute` 在启动前失败并结束为 failed，不启动 m7a。
-- 不传勾选项时不碰配置。
+- `desired_values(selected)`：清单内每个键 = 是否被勾选；若勾选了带依赖的子项，
+  把其总开关（父键）一并置 true（`ITEMS` 的 parents）。
+- 选中项 true、其余（含未选中的子项与总开关）全部 false；清单外的键一律不动。
+- 一个都没勾选：写回全 false，然后由 `start_single` 抛 `PrecheckError("no_tasks")` 拒绝启动，
+  不创建 TaskRun、不启动 m7a、不触发清理。旧 CLI id 视为未指定，若因此为空同样按全关处理。
+- 写回在 `_execute` 启动 m7a 之前；失败则不启动并记 failed（exception）。
 
-**旧值迁移**：`_execute` 对星铁收到的 tasks 做白名单过滤：只接受矩阵里的配置键组；
-其他（`routine`、`daily`、`power`、`main` 等旧 CLI id）一律丢弃并在任务日志写明忽略；
-过滤后为空 = 未指定。
+**写回实现**（`server/app/engine/m7a_config.py`）：
+`--status --json` 的 data_dir → `config.yaml`；PyYAML 读取校验；逐行替换顶层布尔键（保留注释与其余行），
+自检解析后写备份 `config.yaml.bak-orch` + 临时文件原子替换。缺键/不可读/不可写 → `M7aConfigError`。
+（实测该目录普通权限不可写，所以桌面端必须以管理员身份运行；非管理员时按「写回失败不启动」处理。）
 
-**任务链**：链步骤的 tasks 同理，星铁步骤只传开关键组；旧的 `routine` 被忽略。
-App 端 `start(game)` 的合并逻辑不改，但星铁选项列表来自新的 capability。
-
-**不做**：在阿福里改 `full_run_order` 或细项；顺序仍在三月七 GUI 的「调整顺序」里设置。
+**不在阿福里的**：副本/次数/难度/队伍/顺序等非布尔设置，仍由三月七自己的界面管理；
+阿福只接管 35 个任务开关。
 
 ## 5. 验证方式
 
 - 纯单元测试：结束来源写入、runs 落盘与重启加载、不可观测降级、断连不停任务、幂等开始、
-  开关写回（选中/未选/旧 id/配置不可写/保留注释）。
-- 真机：电脑端启动服务（`dist/阿福代肝控制器/阿福代肝控制器.exe` 对应目录或开发模式），
-  手机已连接（当前 `adb devices` 显示 unauthorized，需要用户在手机上点「允许调试」）。
-  用 ADB 看 logcat、`adb shell am force-stop` 杀 App、开关飞行模式模拟断连；
-  确认任务继续运行、进程不关、重连后显示运行中。
-- 三月七：用真实 `F:\星穹铁道\March7thAssistant_full\userdata\config.yaml` 的副本验证写回结果，
-  再以 m7a `--status --json` 核对开关；真正启动任务会操作游戏，需用户确认后执行。
+  35 项开关目录、选中/未选/子项依赖/空选择全关并拒绝/旧 id/配置不可写/保留注释。
+- 真机：电脑端桌面程序 + 手机新 APK（0.1.4）经 Tailscale Funnel 连接；
+  手机界面点开始与停止，核对三月七运行记录 task=main、服务端 runs 记录结束来源、开关写回与进程清理。

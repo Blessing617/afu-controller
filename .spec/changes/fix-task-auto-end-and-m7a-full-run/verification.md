@@ -1,38 +1,48 @@
-# 验证记录（2027-01-01）
+# 验证记录（2027-01-01，最终版）
 
 ## 自动化
 
-- 服务端测试：`server/.venv/Scripts/python.exe -m pytest tests -q` → **201 passed**
-  （顺手把 `test_version_compat.py` 里写死 BetterGI 0.67 的断言改成只校验能读到版本号，本机实际已是 0.69.0）。
-- 分层检查 `check_layers.py` 通过；`scripts/check_file_size.py` 无新增超限文件；`check_design_tokens.py` 通过。
-- Android：用仓库自带的 `.gradle-dl/gradle-8.9` 离线执行 `:app:compileDebugKotlin` → exit 0。
+- 服务端：`server/.venv/Scripts/python.exe -m pytest tests -q` → **205 passed**。
+- 分层检查、文件长度检查（无新增超限）、设计 token 检查通过。
+- Android：用仓库自带 `.gradle-dl/gradle-8.9` 离线 `assembleRelease` 成功，产物覆盖 `dist/afu-controller-android.apk`。
 
-## 真机（Windows 实机 + 已授权 ADB 的安卓手机）
+## 三月七完整运行：按开源代码重做（第二轮）
 
-环境：三月七 `v2026.12.26`（`F:\星穹铁道\March7thAssistant_full`），手机 `cfcb7b42` 已授权；
-用**新代码**以管理员权限起服务（复用已配对的数据目录），通过 API 触发星铁任务。
+读了开源仓库 `moesnow/March7thAssistant` 的 `module/overview/plan.py`、`module/task_catalog.py`、
+`module/settings_registry.py`、`module/overview/cards.py`：
 
-1. **写回失败不启动（非管理员）**：普通权限下 `config.yaml` 所在目录不可写 →
-   任务 `814ddfa9ca8c` 以 `failed / exception` 结束，日志写明「没有权限读写三月七配置…」，
-   三月七 `active_run` 仍为空、没有启动完整运行。记录在
-   `dist/阿福代肝控制器/data/runs/814ddfa9ca8c.json`。
-2. **真实完整运行（管理员）**：POST `/api/tasks/starrail/run`，tasks=`["daily_enable","power_enable"]` →
-   - 运行 `3b9ce445aa43`，标题「星铁·完整运行」；
-   - 写回只改了两个布尔行（`activity_enable`、`reward_enable` 由 true→false，`daily_enable`/`power_enable` 原本就是 true），其余行与注释不变，生成 `config.yaml.bak-orch`；
-   - 直接执行 `m7a.exe main --after-finish None --detach --json`，拿到引擎运行编号 `20270101-233422-4c5e`；
-   - 三月七运行记录：`task=main, invoker=cli, status=stopped, exit_code=6`（由我们停止）。
-3. **断连不解耦验证**：任务运行中 `adb shell am force-stop com.afu.controller` 强制停掉手机 App，
-   25 秒后服务端任务仍是「运行中」，`engine_run_id` 不变。
-4. **主动停止**：随后 POST `/api/tasks/stop`（按用户要求不要让电脑长时间跑）→
-   `state=stopped, end_source=user_stop, end_reason=用户停止`，用时 57.6 秒；
-   落盘到 `server/data/runs/3b9ce445aa43.json`；`StarRail.exe`/`m7a.exe` 进程随后已被自动清理。
-5. **环境恢复**：用备份还原三月七原来的 `config.yaml`（`activity_enable`、`reward_enable` 回到 true），
-   删除备份；停掉测试服务；恢复被临时合并过手机令牌的 `server/data/auth.json`。
+- 完整运行由 `plan.STEPS` 的步骤与 `entry_state` 的准入开关决定；「完整运行将执行」界面就是 `cards.preview`。
+- 任务页的开关有 35 个布尔项（清体力及准备 5、每日实训 3、活动 5、日常领奖 9、玩法 7、资产管理 6），
+  本机 `userdata/config.yaml` 里这 35 个键全部存在且是布尔。
+- 第一版只做了 10 个总开关、空选择不改配置（会按三月七旧配置全跑）——已改正为 35 项逐项开关，
+  选中 true、其余全部 false；空选择全关并拒绝启动；子项自动带依赖总开关。
 
-## 没有验证到的
+## 真机验收（Windows 实机 + 手机 ADB 已授权）
 
-- 手机 App 重连后的界面显示：电脑侧访问 Funnel 域名 `/api/health` 返回 000（公网隧道当前不通），
-  手机只能重连失败；且手机里安装的 APK 是 0.1.0 旧构建，不含本次新增的「最近一次结果/结束原因」界面。
-  需要重建并安装 APK、Funnel 可用后再验。
-- 原始症状「跑一段时间自己结束、进程全关」在本次真机 57.6 秒的运行中没有复现；
-  本次已落盘结束来源、并修掉「读不到进展来源被当成无进展」的误杀路径，但原始元凶仍未确认（任务 1.4/2.3 保持未勾选）。
+- 电脑端：用新代码启动桌面程序（管理员，源码方式）；手机装新 APK（0.1.4，`adb install -r` 成功，`versionName=0.1.4`），
+  经 Tailscale Funnel 显示「已连接」，画面卡能看到电脑桌面上的控制器窗口。
+- **选子任务界面（三个游戏共用）**：顶部已选计数 + 全选/清空 + 搜索框；按组显示（星铁 6 组）、
+  每组全选/取消与收起；明方舟/原神保留已选区长按拖动排序，星铁不显示拖拽并说明顺序由三月七决定。
+  手机截图确认星铁页显示「已选 0/35 项」「清体力及准备 0/5 全选本组 收起」及依赖说明。
+- **只勾「清体力」**：手机勾选 → 保存 → 开始 → 服务端 `tasks=['power_enable']`、
+  三月七运行编号 `20270101-235836-52f0` 正在运行；配置 35 项里**只有 `power_enable=true`**，
+  表外键零改动，生成 `config.yaml.bak-orch`；随后主动停止：`stopped / user_stop`，用时 23 秒，进程已清理。
+- **空选择**：单元测试覆盖「35 项全部写 false → 拒绝启动 → 不创建任务记录、不启动 m7a」。
+- **旧链路**：`routine` 等旧 CLI id 被忽略，若因此为空按空选择拒绝（单测覆盖）。
+- **结束原因展示**：手机星铁页在任务结束后显示最近一次结果卡「星铁·完整运行 / 已停止 / 用时 57 秒 /
+  结束原因：你在手机上停止 · 用户停止」。
+- **断连**：任务运行中 `adb shell am force-stop com.afu.controller`，25 秒后服务端仍为运行中、`engine_run_id` 不变。
+- 另验证过写回失败场景：非管理员时写 `config.yaml` 失败 → 任务 failed、未启动 m7a、日志说明原因。
+
+## 环境状态
+
+- 三月七 `config.yaml` 已还原到测试前内容（power/daily/activity/reward 开），备份文件已删。
+- 测试产生的管理员桌面程序仍在运行（端口 8765，新代码），手机 App 已安装 0.1.4 并已连接；
+  `server/data/auth.json` 为让手机连上，临时多了手机的那枚 token（原 1 枚 → 现在 2 枚，未还原，保持连接需要）。
+- 运行记录保留：`server/data/runs/3b9ce445aa43.json`（第一轮）、`dist/阿福代肝控制器/data/runs/814ddfa9ca8c.json`（写回失败）。
+- 临时脚本/截图/下载源码已清理。
+
+## 仍未确认
+
+- 原始症状「跑一段时间自己结束、进程全关」没有被复现（几次真机运行都由我们主动停止），元凶未确认（任务 1.4/2.3 未勾）。
+- 发布用的桌面 exe / zip 没有重新打包（当前运行的是源码方式启动的新代码）。

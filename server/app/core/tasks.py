@@ -129,20 +129,20 @@ def _execute(game: str, run: TaskRun, paths: dict, tasks: list[str] | None = Non
                     "已忽略旧子任务 " + "、".join(legacy)
                     + "：星铁改为按三月七当前开关执行完整运行",
                 )
-            if valid:
-                try:
-                    msg = m7a_config.apply_switches(m7a_config.config_path(exe), valid)
-                except m7a_config.M7aConfigError as exc:
-                    RUNNER.append_log(run, f"写回三月七任务开关失败：{exc}")
-                    RUNNER.finish(
-                        run,
-                        TaskState.FAILED,
-                        error=str(exc),
-                        source="exception",
-                        reason=str(exc),
-                    )
-                    return
-                RUNNER.append_log(run, msg)
+            # 手机上的勾选是唯一依据：选中写 true，其余（含子项）全部写 false
+            try:
+                msg = m7a_config.apply_switches(m7a_config.config_path(exe), valid)
+            except m7a_config.M7aConfigError as exc:
+                RUNNER.append_log(run, f"写回三月七任务开关失败：{exc}")
+                RUNNER.finish(
+                    run,
+                    TaskState.FAILED,
+                    error=str(exc),
+                    source="exception",
+                    reason=str(exc),
+                )
+                return
+            RUNNER.append_log(run, msg)
         elif tasks:
             key = {"arknights": "maa", "genshin": "bettergi"}[game]
             exe = (paths.get(key) or {}).get("path", "")
@@ -230,6 +230,28 @@ def start_single(
         raise ValueError(f"未知游戏：{game}")
 
     paths = precheck(game)
+    if game == "starrail":
+        # 一个任务都没勾：把三月七的完整运行开关全部关掉，然后拒绝启动——
+        # 不能让「手机上没选」变成「按三月七旧配置全跑一遍」。
+        from ..engine import m7a_config
+
+        valid, legacy = m7a_config.split_ids(tasks)
+        if not valid:
+            exe = (paths.get("m7a") or {}).get("path", "")
+            try:
+                m7a_config.apply_switches(m7a_config.config_path(exe), [])
+            except m7a_config.M7aConfigError as exc:
+                raise PrecheckError(
+                    "m7a_config",
+                    f"没有勾选任何星铁任务；写回三月七开关（全部关闭）也失败了：{exc}",
+                ) from exc
+            hint = ("旧子任务 " + "、".join(legacy) + " 已忽略；") if legacy else ""
+            raise PrecheckError(
+                "no_tasks",
+                hint
+                + "没有勾选任何星铁任务（已把三月七的完整运行开关全部关闭，不会执行）。"
+                "请在「选子任务」里勾选要做的内容。",
+            )
     run = RUNNER.try_start(game, GAMES[game]["title"])
     run.chain_id = chain_id
     run.tasks = list(tasks or [])

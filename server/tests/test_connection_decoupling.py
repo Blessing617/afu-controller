@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -68,11 +69,15 @@ def test_http_client_disconnect_does_not_stop_task(monkeypatch):
         core_tasks, "maybe_auto_cleanup", lambda game, state, log=None: cleaned.append(state) or []
     )
     monkeypatch.setattr(core_tasks, "_quiet_other_tools", lambda game: None)
+    from app.engine import m7a_config
+
+    monkeypatch.setattr(m7a_config, "apply_switches", lambda path, ids: "已写回")
+    monkeypatch.setattr(m7a_config, "config_path", lambda exe: Path("config.yaml"))
 
     app = FastAPI()
     app.include_router(tasks_api.router)
     with TestClient(app) as client:
-        resp = client.post("/api/tasks/starrail/run", json={})
+        resp = client.post("/api/tasks/starrail/run", json={"tasks": ["daily_enable"]})
         assert resp.status_code == 200
         run_id = resp.json()["run_id"]
         assert started.wait(3)
@@ -109,7 +114,7 @@ def test_same_game_retry_returns_running_task(monkeypatch):
     app = FastAPI()
     app.include_router(tasks_api.router)
     client = TestClient(app)
-    resp = client.post("/api/tasks/starrail/run", json={})
+    resp = client.post("/api/tasks/starrail/run", json={"tasks": ["daily_enable"]})
     assert resp.status_code == 200
     assert resp.json()["run_id"] == "same-game"
     assert resp.json()["state"] == "running"

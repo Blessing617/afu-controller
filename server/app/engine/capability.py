@@ -38,6 +38,8 @@ class TaskItem:
     enabled: bool = True
     # 给用户的提示，例如「与『日常』重复，别同时选」
     note: str = ""
+    # 手机界面里的分组名（星铁：清体力及准备 / 每日实训 / 活动 …）
+    group: str = ""
 
     def to_dict(self) -> dict:
         return {
@@ -45,6 +47,7 @@ class TaskItem:
             "name": self.name,
             "enabled": self.enabled,
             "note": self.note,
+            "group": self.group,
         }
 
 
@@ -69,27 +72,29 @@ class Capability:
 
 # ---------------------------------------------------------------- 三月七
 def _m7a_tasks(exe: Path) -> Capability:
-    """读三月七配置里的完整运行任务开关（「任务」页的十组总开关）。
+    """读三月七配置里完整运行的逐项任务开关（与三月七「任务」页 / 完整运行清单一致）。
 
     不再使用 `m7a --list --json` 的 30 个 CLI 子任务 id：
-    「完整运行」按三月七自己的开关与刷新状态执行，阿福只负责让用户勾选这些开关。
+    「完整运行」按三月七自己的开关与刷新状态执行，阿福把每一项开关都列出来让用户勾选。
     """
     from . import m7a_config
 
     path = m7a_config.config_path(exe)
     current = m7a_config.read_switches(path)
     items: list[TaskItem] = []
-    for gid, name, keys in m7a_config.GROUPS:
-        note = "写入三月七「任务」页开关，完整运行时生效"
-        if len(keys) > 1:
-            note = "一起开关：混沌回忆 / 虚构叙事 / 末日幻影 三个开关"
-        items.append(TaskItem(id=gid, name=name, enabled=current.get(gid, False), note=note))
+    for key, name, _parents, note in m7a_config.ITEMS:
+        items.append(
+            TaskItem(
+                id=key, name=name, enabled=current.get(key, False), note=note,
+                group=m7a_config.GROUP_OF.get(key, "其它"),
+            )
+        )
 
     return Capability(
         game="starrail",
         items=items,
         source="engine",
-        detail=f"来自三月七配置（{path}）",
+        detail=f"来自三月七配置（{path}，{len(items)} 项开关）",
     )
 
 
@@ -168,7 +173,10 @@ def _maa_tasks(exe: Path) -> Capability:
         if label:
             name = f"{name}·{label}"
         items.append(
-            TaskItem(id=tid, name=name, enabled=bool(task.get("IsEnable", True)))
+            TaskItem(
+                id=tid, name=name, enabled=bool(task.get("IsEnable", True)),
+                group="任务队列",
+            )
         )
         seen.add(ttype)
 
@@ -214,6 +222,7 @@ def _bgi_tasks(exe: Path) -> Capability:
                 id=str(uuid),
                 name=name,
                 enabled=bool(enabled_map.get(uuid, True)),
+                group="一条龙任务",
             )
         )
     if not items:
@@ -245,12 +254,13 @@ FALLBACK = {
     ],
     "starrail": [
         TaskItem(
-            gid,
+            key,
             name,
-            enabled=(gid in m7a_config.DEFAULT_SELECTED),
-            note="写入三月七「任务」页开关，完整运行时生效",
+            enabled=False,
+            note=note or "读取不到三月七配置，请先在电脑上确认三月七已安装",
+            group=m7a_config.GROUP_OF.get(key, "其它"),
         )
-        for gid, name, _keys in m7a_config.GROUPS
+        for key, name, _parents, note in m7a_config.ITEMS
     ],
 }
 
